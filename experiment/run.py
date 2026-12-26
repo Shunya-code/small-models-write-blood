@@ -3,7 +3,7 @@
 usage: run.py MODEL [--samples 5] [--fixes 3] [--smart] [--new] [--url http://localhost:11434/v1]   (Ollama or any OpenAI-style server)
        run.py FOLDER --local                                                      (a Hugging Face model folder)
 """
-import argparse,inspect,json,os,re,time,urllib.request
+import argparse,inspect,json,os,re,time,urllib.error,urllib.request
 import tasks
 from judge import judge,extract
 from habits import fix,hint
@@ -49,7 +49,9 @@ def server(url,model,temp):
     def ask(msgs,seed):
         body=json.dumps({"model":model,"messages":msgs,"temperature":temp,"seed":seed,"max_tokens":2000}).encode()
         r=urllib.request.Request(url.rstrip("/")+"/chat/completions",body,{"Content-Type":"application/json","Authorization":"Bearer none"})
-        return json.load(urllib.request.urlopen(r,timeout=600))["choices"][0]["message"]["content"] or ""
+        try: return json.load(urllib.request.urlopen(r,timeout=600))["choices"][0]["message"]["content"] or ""
+        except urllib.error.HTTPError as e: raise SystemExit(f"The model server refused the request: {e.read().decode(errors='replace')[:300]}\nIf the model is missing, run: ollama pull {model}")
+        except urllib.error.URLError as e: raise SystemExit(f"Could not reach the model at {url}: {e.reason}. Is Ollama running?")
     return ask
 
 def local(folder,temp):
