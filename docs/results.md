@@ -105,6 +105,10 @@ power = i / half
 return pos / math.pow(theta, power)
 ```
 
+**The compiler's hints made this harder.** In 21 of the 30 tries, Blood's error message suggested `.to_u64()`, but the correct answer converts to `f32`. For example, the first try was one conversion away:
+
+Three of those 21 answers needed only this change. The other 18 also needed `i.to_f32()` or had further mistakes. After a `.to_u64()` hint, the model's next answer used it 8 times. So this failure is partly the model's and partly the error message's.
+
 These tests gave extra help, so 17 of 18 remains the official score.
 
 ## 4. Planning the split
