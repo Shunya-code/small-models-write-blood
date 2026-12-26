@@ -1,0 +1,15 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn rotate(x: [f32], pos: u64, theta: f32) -> Vec<f32> {
+    let half: u64 = x.len() / 2
+    let out: Vec<f32> = Vec.filled<f32>(x.len(), 0.0)
+    for i in 0..half {
+        let angle: f32 = pos.to_f32() / theta.pow(i.to_f32() / half.to_f32())
+        let c: f32 = angle.cos()
+        let s: f32 = angle.sin()
+        out[i] = x[i] * c - x[half + i] * s
+        out[half + i] = x[half + i] * c + x[i] * s
+    }
+    out
+}

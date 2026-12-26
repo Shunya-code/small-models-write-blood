@@ -1,0 +1,13 @@
+__pycache__/
+.blood/
+*.safetensors
+# Built programs and run output; the runs we report are kept in results/
+experiment/engine-*/
+experiment/planned-*/
+experiment/results-*.jsonl
+experiment/trial-*.jsonl
+engine/blood/qwen
+engine/c/qwen_c
+engine/tests/tiny/
+engine/tests/big/
+results/engine-7b/engine

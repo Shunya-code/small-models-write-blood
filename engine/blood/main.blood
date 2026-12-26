@@ -1,0 +1,100 @@
+/// qwen: runs Qwen3 models in pure Blood.
+namespace qwen
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(text)? }
+
+/// Milliseconds with two decimals, such as `12.05`.
+priv fn ms(ns: u64) -> str {
+    let hundredths = ns / 10_000
+    let rest = hundredths % 100
+    if rest < 10 { "${hundredths / 100}.0$rest" } else { "${hundredths / 100}.$rest" }
+}
+
+priv fn load(dir: str) -> (Config, Weights) needs { std.sys.Fs } fails { Error, std.json.Bad, std.sys.IoError, std.Malformed, std.os.Errno } {
+    let c = Config.parse(std.sys.Fs.read_text("$dir/config.json")?)?
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str("$dir/model.safetensors"))?
+    let w = try Weights.parse(map.view_of(), c)
+    std.ReadMap.close(move map)?
+    (c, w?)
+}
+
+priv fn parse_ids(text: str) -> Vec<u32> fails { std.Malformed, std.Overflow } {
+    let ids: Vec<u32> = []
+    for part in text.split(",") { ids.push(std.num.parse_u64(part.trim())?.to_u32()) }
+    ids
+}
+
+/// Answers one message, printing tokens as they are made. Always takes the likeliest token.
+priv fn chat(dir: str, prompt: str, limit: u64) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Error, std.json.Bad, std.sys.IoError, std.Malformed, std.os.Errno } {
+    let t = Tokenizer.parse(std.sys.Fs.read_text("$dir/tokenizer.json")?)?
+    let (c, w) = load(dir)?
+    // Qwen3's chat template with thinking turned off.
+    let ids = t.encode("<|im_start|>user\n$prompt<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    let stop = t.special("<|im_end|>") ?? std.u32.MAX
+    let cache = Cache.new(c, ids.len() + limit)
+    let next = argmax(forward(w, c, mut cache, ids, false))
+    let made: u64 = 0
+    while next != stop && made < limit {
+        if next.to_u64() < t.bytes.len() { std.sys.Stdio.write_out(t.bytes[next.to_u64()])? }
+        made += 1
+        if made < limit { next = argmax(forward(w, c, mut cache, [next], false)) }
+    }
+    say("\n")?
+}
+
+const USAGE: str = """
+usage: qwen chat DIR MESSAGE [MAX_TOKENS]
+       qwen encode DIR FILE
+       qwen ids DIR TOKEN,TOKEN,.. COUNT
+       qwen logits DIR TOKEN,TOKEN,.. OUT
+
+DIR is a Hugging Face Qwen3 folder: config.json, model.safetensors, tokenizer.json.
+
+"""
+
+pub fn main() -> u8 fails { Error, std.json.Bad, std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = std.os.args()
+        if a.len() < 3 || (a.len() < 4 && a[0] != "chat" && a[0] != "encode") {
+            say(USAGE)?
+            return 2
+        }
+        if a[0] == "chat" {
+            chat(a[1], a[2], if a.len() > 3 { std.num.parse_u64(a[3])? } else { 256 })?
+            return 0
+        }
+        if a[0] == "encode" {
+            let t = Tokenizer.parse(std.sys.Fs.read_text("${a[1]}/tokenizer.json")?)?
+            for id in t.encode(std.sys.Fs.read_text(a[2])?) { say("$id ")? }
+            say("\n")?
+            return 0
+        }
+        let t0 = std.perf.now_ns()
+        let (c, w) = load(a[1])?
+        let loaded = std.perf.now_ns() - t0
+        let ids = parse_ids(a[2])?
+        if a[0] == "logits" {
+            let cache = Cache.new(c, ids.len())
+            let scores = forward(w, c, mut cache, ids, true)
+            let raw = std.bytes.Bytes.with_capacity(scores.len() * 4)
+            for s in scores { raw.push_u32_le(s.to_bits()) }
+            std.sys.Fs.write(a[3], std.bytes.Bytes.into_vec(move raw))?
+            return 0
+        }
+        let count = std.num.parse_u64(a[3])?
+        let cache = Cache.new(c, ids.len() + count)
+        let t1 = std.perf.now_ns()
+        let next = argmax(forward(w, c, mut cache, ids, false))
+        let t2 = std.perf.now_ns()
+        let made: Vec<u32> = [next]
+        while made.len() < count {
+            next = argmax(forward(w, c, mut cache, [next], false))
+            made.push(next)
+        }
+        let t3 = std.perf.now_ns()
+        for id in made { say("$id ")? }
+        let steps = std.num.max(count - 1, 1)
+        say("\nload_ms ${ms(loaded)} prompt_tokens ${ids.len()} prompt_ms ${ms(t2 - t1)} decode_ms_per_token ${ms((t3 - t2) / steps)}\n")?
+        0
+    }
+}

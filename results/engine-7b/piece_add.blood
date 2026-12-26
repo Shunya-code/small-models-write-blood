@@ -1,0 +1,10 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn add(a: [f32], b: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..a.len() {
+        out.push(a[i] + b[i])
+    }
+    out
+}

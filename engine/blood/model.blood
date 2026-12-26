@@ -1,0 +1,136 @@
+/// The Qwen3 transformer: grouped-query attention with query/key norms, rotary positions,
+/// a gated feed-forward block and a key/value cache.
+namespace qwen
+
+/// What the model remembers of the tokens it has read. Keys and values are
+/// `[kv head][position][head_dim]`, one buffer per layer.
+pub struct Cache { keys: Vec<Vec<f32>>, values: Vec<Vec<f32>>, len: u64, max: u64, cos: Vec<f32>, sin: Vec<f32> }
+
+pub fn Cache.new(c: Config, max: u64) -> Cache {
+    let keys: Vec<Vec<f32>> = []
+    let values: Vec<Vec<f32>> = []
+    for _ in 0..c.layers {
+        keys.push(Vec.filled<f32>(c.kv_heads * max * c.head_dim, 0.0))
+        values.push(Vec.filled<f32>(c.kv_heads * max * c.head_dim, 0.0))
+    }
+    let half = c.head_dim / 2
+    let cos: Vec<f32> = Vec.with_capacity<f32>(max * half)
+    let sin: Vec<f32> = Vec.with_capacity<f32>(max * half)
+    for p in 0..max {
+        for i in 0..half {
+            // Rounded to f32 at the same steps as the reference implementation.
+            let power = c.theta.to_f32().pow((2 * i).to_f32() / c.head_dim.to_f32())
+            let angle = p.to_f32() * (1.0 / power)
+            cos.push(angle.cos())
+            sin.push(angle.sin())
+        }
+    }
+    Cache { keys, values, len: 0, max, cos, sin }
+}
+
+/// Rotates one head's vector by its position.
+priv fn rotate(mut x: [f32], cos: [f32], sin: [f32]) {
+    let half = cos.len()
+    for i in 0..half {
+        let a = x[i]
+        let b = x[half + i]
+        x[i] = a * cos[i] - b * sin[i]
+        x[half + i] = b * cos[i] + a * sin[i]
+    }
+}
+
+/// Every new token's output for one query head, `[token][head_dim]`.
+priv fn attend(q: [f32], keys: [f32], values: [f32], c: Config, head: u64, past: u64, mut out: [f32]) {
+    let d = c.head_dim
+    let count = out.len() / d
+    let scale = 1.0 / d.to_f32().sqrt()
+    let scores: Vec<f32> = Vec.filled<f32>(past + count, 0.0)
+    for t in 0..count {
+        let at = (t * c.heads + head) * d
+        let query = q[at..at + d]
+        let seen = past + t + 1
+        score_keys(mut scores.slice_mut(0, seen), query, keys[0..seen * d], scale)
+        softmax(mut scores.slice_mut(0, seen))
+        mix_values(mut out[t * d..(t + 1) * d], scores[0..seen], values[0..seen * d])
+    }
+}
+
+priv fn attention(l: Layer, c: Config, x: [f32], count: u64, mut keys: [f32], mut values: [f32], past: u64, max: u64, cos: [f32], sin: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let d = c.head_dim
+    let half = d / 2
+    let q = matmul(l.q, x, c.hidden, c.heads * d, count)
+    let k = matmul(l.k, x, c.hidden, c.kv_heads * d, count)
+    let v = matmul(l.v, x, c.hidden, c.kv_heads * d, count)
+    rms_norm(mut q.view_of_mut(), l.q_norm, c.eps)
+    rms_norm(mut k.view_of_mut(), l.k_norm, c.eps)
+    for t in 0..count {
+        let p = past + t
+        let cs = cos[p * half..(p + 1) * half]
+        let sn = sin[p * half..(p + 1) * half]
+        for h in 0..c.heads { rotate(mut q.slice_mut((t * c.heads + h) * d, (t * c.heads + h + 1) * d), cs, sn) }
+        for h in 0..c.kv_heads {
+            let from = (t * c.kv_heads + h) * d
+            let to = (h * max + p) * d
+            rotate(mut k.slice_mut(from, from + d), cs, sn)
+            for i in 0..d {
+                keys[to + i] = k[from + i]
+                values[to + i] = v[from + i]
+            }
+        }
+    }
+    let share = c.heads / c.kv_heads
+    let by_head: Vec<f32> = Vec.filled<f32>(c.heads * count * d, 0.0)
+    let seen_keys: [f32] = keys
+    let seen_values: [f32] = values
+    std.tasks.par_for_chunks_mut<f32>(mut by_head.view_of_mut(), count * d, { h: u64, mut part: [f32] => {
+        let at = h / share * max * d
+        attend(q, seen_keys[at..at + max * d], seen_values[at..at + max * d], c, h, past, mut part)
+    } })
+    let joined: Vec<f32> = Vec.filled<f32>(count * c.heads * d, 0.0)
+    for h in 0..c.heads {
+        for t in 0..count {
+            for i in 0..d { joined[(t * c.heads + h) * d + i] = by_head[(h * count + t) * d + i] }
+        }
+    }
+    matmul(l.o, joined, c.heads * d, c.hidden, count)
+}
+
+/// Reads `tokens` after what is already in `cache`. Returns the scores for the next token after
+/// the last one, or after each of them if `every` is set.
+pub fn forward(w: Weights, c: Config, mut cache: Cache, tokens: [u32], every: bool) -> Vec<f32> needs { std.tasks.Tasks }
+    requires tokens.len() > 0
+    requires cache.len + tokens.len() <= cache.max
+{
+    let count = tokens.len()
+    let n = c.hidden
+    let x: Vec<f32> = Vec.with_capacity<f32>(count * n)
+    for t in tokens {
+        let at = t.to_u64() * n
+        for i in 0..n { x.push(widen(w.embed[at + i])) }
+    }
+    for i in 0..c.layers {
+        let l = w.layers[i]
+        let h = x.clone()
+        rms_norm(mut h.view_of_mut(), l.norm_in, c.eps)
+        let a = attention(l, c, h, count, mut cache.keys[i].view_of_mut(), mut cache.values[i].view_of_mut(), cache.len, cache.max, cache.cos, cache.sin)
+        add_into(mut x.view_of_mut(), a)
+        let m = x.clone()
+        rms_norm(mut m.view_of_mut(), l.norm_post, c.eps)
+        let gate = matmul(l.gate, m, n, c.ffn, count)
+        let up = matmul(l.up, m, n, c.ffn, count)
+        silu_gate(mut gate.view_of_mut(), up)
+        add_into(mut x.view_of_mut(), matmul(l.down, gate, c.ffn, n, count))
+    }
+    cache.len += count
+    rms_norm(mut x.view_of_mut(), w.norm, c.eps)
+    let first = if every { 0 } else { count - 1 }
+    let head: [i16] = if c.tied { w.embed.view_of() } else { w.head.view_of() }
+    matmul(head, x[first * n..count * n], n, c.vocab, count - first)
+}
+
+/// The position of the highest score; the first one if several are equal.
+pub fn argmax(scores: [f32]) -> u32 {
+    let best: u64 = 0
+    for i in 0..scores.len() { if scores[i] > scores[best] { best = i } }
+    best.to_u32()
+}

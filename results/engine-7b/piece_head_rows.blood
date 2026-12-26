@@ -1,0 +1,12 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn head_rows(history: [f32], count: u64, width: u64, start: u64, d: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for p in 0..count {
+        for i in 0..d {
+            out.push(history[p * width + start + i])
+        }
+    }
+    out
+}

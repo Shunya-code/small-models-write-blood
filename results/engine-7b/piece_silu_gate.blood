@@ -1,0 +1,10 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn silu_gate(gate: [f32], up: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..gate.len() {
+        out.push(gate[i] / (1.0 + (-gate[i]).exp()) * up[i])
+    }
+    out
+}

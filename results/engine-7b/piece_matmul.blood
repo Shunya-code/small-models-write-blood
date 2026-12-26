@@ -1,0 +1,14 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn matmul(w: [f32], x: [f32], rows: u64, cols: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for r in 0..rows {
+        let total: f32 = 0.0
+        for c in 0..cols {
+            total += w[r * cols + c] * x[c]
+        }
+        out.push(total)
+    }
+    out
+}

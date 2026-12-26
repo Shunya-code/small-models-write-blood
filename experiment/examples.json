@@ -1,0 +1,4 @@
+[
+ {"python":"def relu_sum(x):\n    total = 0.0\n    for v in x:\n        if v > 0.0:\n            total += v\n    return total","signature":"pub fn relu_sum(x: [f32]) -> f32","blood":"pub fn relu_sum(x: [f32]) -> f32 {\n    let total: f32 = 0.0\n    for v in x {\n        if v > 0.0 {\n            total += v\n        }\n    }\n    total\n}"},
+ {"python":"def center(x):\n    mean = 0.0\n    for i in range(len(x)):\n        mean += x[i] / len(x)\n    out = []\n    for i in range(len(x)):\n        out.append(math.sqrt(abs(x[i] - mean)))\n    return out","signature":"pub fn center(x: [f32]) -> Vec<f32>","blood":"pub fn center(x: [f32]) -> Vec<f32> {\n    let mean: f32 = 0.0\n    for i in 0..x.len() {\n        mean += x[i] / x.len().to_f32()\n    }\n    let out: Vec<f32> = []\n    for i in 0..x.len() {\n        out.push((x[i] - mean).abs().sqrt())\n    }\n    out\n}"}
+]

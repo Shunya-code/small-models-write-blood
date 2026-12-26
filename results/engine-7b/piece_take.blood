@@ -1,0 +1,10 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn take(x: [f32], start: u64, count: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..count {
+        out.push(x[start + i])
+    }
+    out
+}

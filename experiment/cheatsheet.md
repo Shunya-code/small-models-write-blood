@@ -1,0 +1,12 @@
+Blood quick reference. Blood is not Rust.
+- `let x: f32 = 0.0` makes a variable. It can be changed later: `x += 1.0`. Never write `let mut`.
+- No semicolons. One statement per line. Comments start with `//`.
+- Counts and indexes are `u64`: `let i: u64 = 0`.
+- Loops: `for i in 0..n { }`, `for v in x { }`, `while i < n { }`.
+- `if a > b && c == d { } else { }`. No parentheses needed.
+- `[f32]` is a slice you can read: `x[i]`, `x.len()`. Never write `&x` or `&[f32]`.
+- New list: `let out: Vec<f32> = []`. Add with `out.push(v)`. Change with `out[i] = v`.
+- List of n zeros: `Vec.filled<f32>(n, 0.0)`. Never write `vec![]` or `Vec::new()`.
+- Maths is a method on the number: `v.exp()`, `v.sqrt()`. Negative: `(-v).exp()`.
+- Convert numbers with `n.to_f32()`, `n.to_u64()`. Never write `as f32`.
+- The last expression in a function is its result: end with `out`.

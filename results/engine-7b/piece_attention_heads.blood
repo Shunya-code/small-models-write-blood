@@ -1,0 +1,17 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn attention_heads(q: [f32], keys: [f32], values: [f32], count: u64, heads: u64, kv_heads: u64, d: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let share: u64 = heads / kv_heads
+    for h in 0..heads {
+        let start: u64 = (h / share) * d
+        let head_keys: Vec<f32> = head_rows(keys, count, kv_heads * d, start, d)
+        let head_values: Vec<f32> = head_rows(values, count, kv_heads * d, start, d)
+        let mixed: Vec<f32> = attend(take(q, h * d, d), head_keys, head_values, count)
+        for v in mixed {
+            out.push(v)
+        }
+    }
+    out
+}

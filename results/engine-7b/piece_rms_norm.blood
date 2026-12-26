@@ -1,0 +1,15 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn rms_norm(x: [f32], scale: [f32], eps: f32) -> Vec<f32> {
+    let total: f32 = 0.0
+    for v in x {
+        total += v * v
+    }
+    let k: f32 = 1.0 / (total / x.len().to_f32() + eps).sqrt()
+    let out: Vec<f32> = []
+    for i in 0..x.len() {
+        out.push(x[i] * k * scale[i])
+    }
+    out
+}

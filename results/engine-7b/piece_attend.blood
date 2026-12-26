@@ -1,0 +1,18 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn attend(query: [f32], keys: [f32], values: [f32], count: u64) -> Vec<f32> {
+    let d: u64 = query.len()
+    let scores: Vec<f32> = matmul(keys, query, count, d)
+    for p in 0..count {
+        scores[p] = scores[p] / (d.to_f32()).sqrt()
+    }
+    let weights: Vec<f32> = softmax(scores)
+    let out: Vec<f32> = Vec.filled(d, 0.0)
+    for p in 0..count {
+        for i in 0..d {
+            out[i] += weights[p] * values[p * d + i]
+        }
+    }
+    out
+}

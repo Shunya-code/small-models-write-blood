@@ -1,0 +1,22 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn softmax(x: [f32]) -> Vec<f32> {
+    let top: f32 = x[0]
+    for v in x {
+        if v > top {
+            top = v
+        }
+    }
+    let out: Vec<f32> = []
+    let total: f32 = 0.0
+    for v in x {
+        let e: f32 = (v - top).exp()
+        out.push(e)
+        total += e
+    }
+    for i in 0..out.len() {
+        out[i] = out[i] / total
+    }
+    out
+}

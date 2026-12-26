@@ -1,0 +1,9 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn feed_forward(x: [f32], gate_w: [f32], up_w: [f32], down_w: [f32], hidden: u64, ffn: u64) -> Vec<f32> {
+    let gate: Vec<f32> = matmul(gate_w, x, ffn, hidden)
+    let up: Vec<f32> = matmul(up_w, x, ffn, hidden)
+    let silu: Vec<f32> = silu_gate(gate, up)
+    matmul(down_w, silu, hidden, ffn)
+}

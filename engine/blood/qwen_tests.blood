@@ -1,0 +1,40 @@
+namespace qwen
+
+test "config accepts both places for rope_theta" {
+    let rest = "\"hidden_size\":64,\"intermediate_size\":192,\"num_hidden_layers\":3,\"num_attention_heads\":4,\"num_key_value_heads\":2,\"head_dim\":32,\"vocab_size\":1000,\"rms_norm_eps\":1e-6,\"tie_word_embeddings\":true"
+    let old = Config.parse("{$rest,\"rope_theta\":1000000}")?
+    let new = Config.parse("{$rest,\"rope_parameters\":{\"rope_theta\":1000000.0}}")?
+    assert old.theta == 1000000.0 && new.theta == 1000000.0
+    assert old.tied && old.hidden == 64
+}
+
+test "softmax sums to one and keeps the order" {
+    let x: Vec<f32> = []
+    for i in 0..21u64 { x.push(i.to_f32() * 0.5 - 40.0) }
+    softmax(mut x.view_of_mut())
+    let sum: f32 = 0.0
+    for v in x { sum += v }
+    assert sum > 0.99999 && sum < 1.00001
+    for i in 1..21u64 { assert x[i] > x[i - 1] }
+}
+
+test "matmul agrees with the plain definition" (seed: u64, mut random: std.Tape) {
+    provide { std.tasks.Tasks.Deterministic } {
+        let n: u64 = 16 * (1 + random.pick(2))
+        let m = 1 + random.pick(70)
+        let count = 1 + random.pick(5)
+        let w: Vec<i16> = []
+        // Small whole numbers are exact in bfloat16, so the answers must be exact too.
+        for _ in 0..n * m { w.push((random.pick(16).to_f32().to_bits() >> 16).to_i16()) }
+        let x: Vec<f32> = []
+        for _ in 0..n * count { x.push(random.pick(16).to_f32()) }
+        let y = matmul(w, x, n, m, count)
+        for t in 0..count {
+            for r in 0..m {
+                let want: f32 = 0.0
+                for i in 0..n { want += widen(w[r * n + i]) * x[t * n + i] }
+                assert y[t * m + r] == want
+            }
+        }
+    }
+}

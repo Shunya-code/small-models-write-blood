@@ -1,0 +1,21 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn layer(x: [f32], w: [Vec<f32>], mut keys: Vec<f32>, mut values: Vec<f32>, pos: u64, hidden: u64, ffn: u64, heads: u64, kv_heads: u64, d: u64, eps: f32, theta: f32) -> Vec<f32> {
+    let h: Vec<f32> = rms_norm(x, w[0], eps)
+    let q: Vec<f32> = matmul(w[1], h, heads * d, hidden)
+    let k: Vec<f32> = matmul(w[2], h, kv_heads * d, hidden)
+    let v: Vec<f32> = matmul(w[3], h, kv_heads * d, hidden)
+    let q2: Vec<f32> = rotate_heads(norm_heads(q, w[5], heads, d, eps), heads, d, pos, theta)
+    let k2: Vec<f32> = rotate_heads(norm_heads(k, w[6], kv_heads, d, eps), kv_heads, d, pos, theta)
+    for n in k2 {
+        keys.push(n)
+    }
+    for n in v {
+        values.push(n)
+    }
+    let mixed: Vec<f32> = attention_heads(q2, keys, values, pos + 1, heads, kv_heads, d)
+    let y: Vec<f32> = add(x, matmul(w[4], mixed, hidden, heads * d))
+    let h2: Vec<f32> = rms_norm(y, w[7], eps)
+    add(y, feed_forward(h2, w[8], w[9], w[10], hidden, ffn))
+}

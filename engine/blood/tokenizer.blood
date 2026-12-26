@@ -1,0 +1,243 @@
+/// Qwen's tokenizer, read from `tokenizer.json`: text is split by a fixed pattern, then each
+/// piece is byte-pair encoded. Text is expected in Unicode NFC form, as almost all text is.
+namespace qwen
+
+pub struct Tokenizer {
+    /// Each token's raw bytes, by id.
+    bytes: Vec<Vec<u8>>,
+    /// The token for each single byte.
+    single: Vec<u32>,
+    /// `left << 32 | right` to `rank << 32 | merged token`.
+    merges: Map<u64, u64>,
+    /// Tokens such as `<|im_end|>`, matched before anything else.
+    added: Vec<(str, u32)>,
+}
+
+/// GPT-2's printable stand-in for each byte, as a code point.
+priv fn byte_alphabet() -> Vec<u32> {
+    let out: Vec<u32> = []
+    let next: u32 = 256
+    for b in 0..256u32 {
+        if (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174 {
+            out.push(b)
+        } else {
+            out.push(next)
+            next += 1
+        }
+    }
+    out
+}
+
+priv fn unprintable(text: str, back: Map<u32, u8>) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    for c in text.chars() {
+        let .Some(b) = back.lookup(c) else { fail .Model { why: "token $text is not byte-level" } }
+        out.push(b)
+    }
+    out
+}
+
+pub fn Tokenizer.parse(text: str) -> Tokenizer fails { Error, std.json.Bad } {
+    let root = std.json.Value.parse(text)?
+    let .Some(model) = root.get_view("model") else { fail .Model { why: "tokenizer.json has no model" } }
+    let .Some(vocab) = model.get_view("vocab") else { fail .Model { why: "tokenizer.json has no vocab" } }
+    let .Some(merge_list) = model.get_view("merges") else { fail .Model { why: "tokenizer.json has no merges" } }
+    let alphabet = byte_alphabet()
+    let back: Map<u32, u8> = Map.new()
+    for b in 0..256u64 { back.insert(alphabet[b], b.to_u8()) }
+    let ids: Map<str, u32> = Map.new()
+    let bytes: Vec<Vec<u8>> = []
+    match vocab {
+        .Object { keys, values } => {
+            bytes.reserve(keys.len())
+            for i in 0..keys.len() {
+                let id = values[i].as_u64() ?? 0
+                while bytes.len() <= id { bytes.push([]) }
+                bytes[id] = unprintable(keys[i], back)?
+                ids.insert(keys[i].clone(), id.to_u32())
+            }
+        }
+        _ => fail .Model { why: "vocab is not an object" }
+    }
+    let single: Vec<u32> = Vec.filled<u32>(256, 0)
+    for id in 0..bytes.len() { if bytes[id].len() == 1 { single[bytes[id][0].to_u64()] = id.to_u32() } }
+    let merges: Map<u64, u64> = Map.new()
+    for rank in 0..merge_list.len() {
+        let .Some(entry) = merge_list.at_view(rank) else { break }
+        // Older files write "a b", newer ones ["a", "b"].
+        let pair: Vec<str> = if entry.as_str() is .Some(s) { s.split(" ") } else {
+            let both: Vec<str> = []
+            for side in 0..2u64 { if entry.at_view(side) is .Some(x) { both.push(x.as_str() ?? "") } }
+            both
+        }
+        if pair.len() != 2 { fail .Model { why: "merge $rank is not a pair" } }
+        let whole = "${pair[0]}${pair[1]}"
+        let .Some(a) = ids.lookup(pair[0]) else { fail .Model { why: "merge $rank uses an unknown token" } }
+        let .Some(b) = ids.lookup(pair[1]) else { fail .Model { why: "merge $rank uses an unknown token" } }
+        let .Some(m) = ids.lookup(whole) else { fail .Model { why: "merge $rank makes an unknown token" } }
+        merges.insert((a.to_u64() << 32) | b.to_u64(), (rank << 32) | m.to_u64())
+    }
+    let added: Vec<(str, u32)> = []
+    if root.get_view("added_tokens") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(t) = list.at_view(i) else { break }
+            let .Some(id_value) = t.get_view("id") else { continue }
+            let .Some(content_value) = t.get_view("content") else { continue }
+            let id = id_value.as_u64() ?? 0
+            let content = content_value.as_str() ?? ""
+            while bytes.len() <= id { bytes.push([]) }
+            bytes[id] = std.bytes.of_str(content)
+            added.push((content, id.to_u32()))
+        }
+    }
+    Tokenizer { bytes, single, merges, added }
+}
+
+/// Whether `c` lies in one of the `lo, hi` pairs of `table`.
+priv fn in_table(table: [u32], c: u32) -> bool {
+    let lo: u64 = 0
+    let hi = table.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c > table[2 * mid + 1] { lo = mid + 1 } else { hi = mid }
+    }
+    lo < table.len() / 2 && c >= table[2 * lo]
+}
+
+@derive(Copy, Eq)
+enum Class { Letter, Number, Newline, Space, Other }
+
+priv fn classify(c: std.text.Char) -> Class {
+    if c == 10 || c == 13 { return .Newline }
+    if std.text.is_whitespace(c) { return .Space }
+    if c < 128 {
+        let low = c | 32
+        if low >= 97 && low <= 122 { return .Letter }
+        if c >= 48 && c <= 57 { return .Number }
+        return .Other
+    }
+    if in_table(LETTERS, c) { .Letter } else if in_table(NUMBERS, c) { .Number } else { .Other }
+}
+
+/// How many characters an English ending such as `'s` or `'LL` takes at `i`, or 0.
+priv fn contraction(chars: [u32], i: u64) -> u64 {
+    if chars[i] != 39 || i + 1 >= chars.len() { return 0 }
+    // The long s folds to s.
+    let a = if chars[i + 1] == 383 { 115u32 } else { chars[i + 1] | 32 }
+    if chars[i + 1] == 383 || (chars[i + 1] < 128 && (a == 115 || a == 116 || a == 109 || a == 100)) { return 2 }
+    if i + 2 >= chars.len() || chars[i + 1] >= 128 || chars[i + 2] >= 128 { return 0 }
+    let b = chars[i + 2] | 32
+    if (a == 114 && b == 101) || (a == 118 && b == 101) || (a == 108 && b == 108) { 3 } else { 0 }
+}
+
+/// Where the piece starting at `i` ends. Follows Qwen's split pattern, one alternative at a time:
+/// contraction | [^\r\n letter number]? letters | number | " "? symbols newlines | spaces ending in
+/// newlines | spaces not followed by text | spaces.
+priv fn piece_end(chars: [u32], kinds: [Class], i: u64) -> u64 {
+    let n = chars.len()
+    let short = contraction(chars, i)
+    if short > 0 { return i + short }
+    let first = kinds[i]
+    let letters = if first is .Letter { i } else if (first is .Space | .Other) && i + 1 < n && kinds[i + 1] is .Letter { i + 1 } else { n }
+    if letters < n {
+        let e = letters
+        while e < n && kinds[e] is .Letter { e += 1 }
+        return e
+    }
+    if first is .Number { return i + 1 }
+    let symbols = if first is .Other { i } else if chars[i] == 32 && i + 1 < n && kinds[i + 1] is .Other { i + 1 } else { n }
+    if symbols < n {
+        let e = symbols
+        while e < n && kinds[e] is .Other { e += 1 }
+        while e < n && kinds[e] is .Newline { e += 1 }
+        return e
+    }
+    let e = i
+    let after_newline = i
+    while e < n && (kinds[e] is .Space | .Newline) {
+        e += 1
+        if kinds[e - 1] is .Newline { after_newline = e }
+    }
+    if after_newline > i { return after_newline }
+    if e < n && e - i > 1 { e - 1 } else { e }
+}
+
+/// Joins the best-ranked neighbours until none are left.
+priv fn merge_piece(t: Tokenizer, piece: [u8], mut out: Vec<u32>) {
+    let ids: Vec<u32> = []
+    for b in piece { ids.push(t.single[b.to_u64()]) }
+    while ids.len() > 1 {
+        let best = std.u64.MAX
+        for i in 0..ids.len() - 1 {
+            let found = t.merges.lookup((ids[i].to_u64() << 32) | ids[i + 1].to_u64()) ?? std.u64.MAX
+            if found < best { best = found }
+        }
+        if best == std.u64.MAX { break }
+        // Every place this pair occurs, left to right.
+        let joined: Vec<u32> = []
+        let i: u64 = 0
+        while i < ids.len() {
+            if i + 1 < ids.len() && (t.merges.lookup((ids[i].to_u64() << 32) | ids[i + 1].to_u64()) ?? std.u64.MAX) == best {
+                joined.push((best & 0xffff_ffff).to_u32())
+                i += 2
+            } else {
+                joined.push(ids[i])
+                i += 1
+            }
+        }
+        ids = joined
+    }
+    for id in ids { out.push(id) }
+}
+
+/// Encodes text that holds no added tokens.
+priv fn encode_plain(t: Tokenizer, text: str, mut out: Vec<u32>) {
+    let chars: Vec<u32> = []
+    let kinds: Vec<Class> = []
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    for c in text.chars() {
+        let point: u32 = c
+        chars.push(point)
+        kinds.push(classify(c))
+        starts.push(at)
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x1_0000 { 3 } else { 4 }
+    }
+    starts.push(at)
+    let raw: [u8] = text
+    let i: u64 = 0
+    while i < chars.len() {
+        let e = piece_end(chars, kinds, i)
+        merge_piece(t, raw[starts[i]..starts[e]], mut out)
+        i = e
+    }
+}
+
+/// The tokens of `text`. Added tokens written out in the text count as themselves.
+pub fn Tokenizer.encode(t: Tokenizer, text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let next = text.len()
+        let size: u64 = 0
+        let id: u32 = 0
+        for entry in t.added {
+            let at = text.find_from(entry.0, from) ?? text.len()
+            if at < next || (at == next && at < text.len() && entry.0.len() > size) {
+                next = at
+                size = entry.0.len()
+                id = entry.1
+            }
+        }
+        encode_plain(t, text[from..next], mut out)
+        if size > 0 { out.push(id) }
+        from = next + size
+    }
+    out
+}
+
+/// The id of an added token.
+pub fn Tokenizer.special(t: Tokenizer, name: str) -> Option<u32> {
+    for entry in t.added { if entry.0 == name { return .Some(entry.1) } }
+    .None
+}

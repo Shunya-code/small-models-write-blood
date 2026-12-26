@@ -1,0 +1,12 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn argmax(x: [f32]) -> u64 {
+    let best: u64 = 0
+    for i in 0..x.len() {
+        if x[i] > x[best] {
+            best = i
+        }
+    }
+    best
+}

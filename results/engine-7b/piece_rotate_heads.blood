@@ -1,0 +1,13 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn rotate_heads(x: [f32], heads: u64, d: u64, pos: u64, theta: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for h in 0..heads {
+        let row = rotate(take(x, h * d, d), pos, theta)
+        for v in row {
+            out.push(v)
+        }
+    }
+    out
+}

@@ -1,0 +1,6 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn read_u16(data: [u8], at: u64) -> u32 {
+    (data[at].to_u32()) + (data[at + 1].to_u32()) * 256
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "qwen"
+    version: "0.1.0"
+    entry: "qwen.main"
+}

@@ -1,0 +1,128 @@
+/// Glue code, not written by the model: reads the files, keeps the token loop going and prints. All the maths is in the piece_*.blood files.
+namespace qwen
+
+pub enum Error { Model { why: str } }
+
+@derive(Copy)
+priv struct Config { hidden: u64, ffn: u64, layers: u64, heads: u64, kv_heads: u64, d: u64, vocab: u64, eps: f32, theta: f32, tied: bool }
+
+priv struct Model { c: Config, embed: Vec<f32>, layers: Vec<Vec<Vec<f32>>>, norm: Vec<f32>, head: Vec<f32> }
+
+priv fn number(v: std.json.Value, key: str) -> f64 fails { Error } {
+    let .Some(x) = v.get_view(key) else { fail .Model { why: "config.json has no $key" } }
+    let .Some(n) = x.as_f64() else { fail .Model { why: "$key is not a number" } }
+    n
+}
+
+priv fn read_config(text: str) -> Config fails { Error, std.json.Bad } {
+    let v = std.json.Value.parse(text)?
+    let theta: f64 = if v.get_view("rope_theta").is_some() { number(v, "rope_theta")? } else {
+        let .Some(rope) = v.get_view("rope_parameters") else { fail .Model { why: "config.json has no rope_theta" } }
+        number(rope, "rope_theta")?
+    }
+    let tied = if v.get_view("tie_word_embeddings") is .Some(t) { t.as_bool() ?? false } else { false }
+    Config {
+        hidden: number(v, "hidden_size")?.to_u64(), ffn: number(v, "intermediate_size")?.to_u64(),
+        layers: number(v, "num_hidden_layers")?.to_u64(), heads: number(v, "num_attention_heads")?.to_u64(),
+        kv_heads: number(v, "num_key_value_heads")?.to_u64(), d: number(v, "head_dim")?.to_u64(),
+        vocab: number(v, "vocab_size")?.to_u64(), eps: number(v, "rms_norm_eps")?.to_f32(), theta: theta.to_f32(), tied,
+    }
+}
+
+priv fn tensor(file: [u8], header: std.json.Value, base: u64, name: str) -> Vec<f32> fails { Error } {
+    let .Some(entry) = header.get_view("$name.weight") else { fail .Model { why: "no weights called $name" } }
+    let .Some(kind) = entry.get_view("dtype") else { fail .Model { why: "$name has no type" } }
+    if (kind.as_str() ?? "") != "BF16" { fail .Model { why: "$name is not in BF16" } }
+    let .Some(span) = entry.get_view("data_offsets") else { fail .Model { why: "$name has no offsets" } }
+    let .Some(lo_value) = span.at_view(0) else { fail .Model { why: "$name has no start" } }
+    let .Some(hi_value) = span.at_view(1) else { fail .Model { why: "$name has no end" } }
+    let lo = lo_value.as_u64() ?? 0
+    let hi = hi_value.as_u64() ?? 0
+    if hi < lo || base + hi > file.len() { fail .Model { why: "$name runs past the end of the file" } }
+    decode_weights(file, base + lo, (hi - lo) / 2)
+}
+
+const PARTS: [str; 11] = [
+    "input_layernorm", "self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj", "self_attn.q_norm",
+    "self_attn.k_norm", "post_attention_layernorm", "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj",
+]
+
+priv fn read_model(file: [u8], c: Config) -> Model fails { Error } {
+    if file.len() < 8 { fail .Model { why: "the weights file is empty" } }
+    let n: u64 = 0
+    for i in 0..8u64 { n = n | (file[i].to_u64() << (8 * i)) }
+    if n > file.len() - 8 { fail .Model { why: "the weights file is cut short" } }
+    let .Ok(h) = try std.json.Value.parse_bytes(file[8..8 + n]) else { fail .Model { why: "the weights file's header is not JSON" } }
+    let layers: Vec<Vec<Vec<f32>>> = []
+    for l in 0..c.layers {
+        let parts: Vec<Vec<f32>> = []
+        for p in PARTS { parts.push(tensor(file, h, 8 + n, "model.layers.$l.$p")?) }
+        layers.push(parts)
+    }
+    let head: Vec<f32> = if c.tied { [] } else { tensor(file, h, 8 + n, "lm_head")? }
+    Model { c, embed: tensor(file, h, 8 + n, "model.embed_tokens")?, layers, norm: tensor(file, h, 8 + n, "model.norm")?, head }
+}
+
+priv fn load(dir: str) -> Model needs { std.sys.Fs } fails { Error, std.json.Bad, std.sys.IoError, std.Malformed, std.os.Errno } {
+    let c = read_config(std.sys.Fs.read_text("$dir/config.json")?)?
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str("$dir/model.safetensors"))?
+    let m = try read_model(map.view_of(), c)
+    std.ReadMap.close(move map)?
+    m?
+}
+
+/// Reads `prompt`, then makes up to `count` tokens, printing each as text if there is a tokenizer.
+priv fn generate(m: Model, prompt: [u32], count: u64, t: Option<Tokenizer>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let c = m.c
+    let stop: u32 = if t is .Some(k) { k.special("<|im_end|>") ?? std.u32.MAX } else { std.u32.MAX }
+    let keys: Vec<Vec<f32>> = []
+    let values: Vec<Vec<f32>> = []
+    for _ in 0..c.layers {
+        keys.push([])
+        values.push([])
+    }
+    let token = prompt[0]
+    let pos: u64 = 0
+    let made: u64 = 0
+    while made < count {
+        let x = take(m.embed, token.to_u64() * c.hidden, c.hidden)
+        for l in 0..c.layers {
+            x = layer(x, m.layers[l], mut keys[l], mut values[l], pos, c.hidden, c.ffn, c.heads, c.kv_heads, c.d, c.eps, c.theta)
+        }
+        pos += 1
+        if pos < prompt.len() {
+            token = prompt[pos]
+            continue
+        }
+        let head: [f32] = if c.tied { m.embed.view_of() } else { m.head.view_of() }
+        token = argmax(matmul(head, rms_norm(x, m.norm, c.eps), c.vocab, c.hidden)).to_u32()
+        made += 1
+        if token == stop { return }
+        if t is .Some(k) {
+            if token.to_u64() < k.bytes.len() { std.sys.Stdio.write_out(k.bytes[token.to_u64()])? }
+        } else {
+            std.sys.Stdio.write_out("$token ")?
+        }
+    }
+}
+
+pub fn main() -> u8 fails { Error, std.json.Bad, std.sys.IoError, std.Malformed, std.Overflow, std.os.Errno } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() == 4 && a[0] == "ids" {
+            let ids: Vec<u32> = []
+            for part in a[2].split(",") { ids.push(std.num.parse_u64(part)?.to_u32()) }
+            generate(load(a[1])?, ids, std.num.parse_u64(a[3])?, .None)?
+        } else if a.len() >= 3 && a[0] == "chat" {
+            let t = Tokenizer.parse(std.sys.Fs.read_text("${a[1]}/tokenizer.json")?)?
+            let ids = t.encode("<|im_start|>user\n${a[2]}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+            let m = load(a[1])?
+            generate(m, ids, if a.len() > 3 { std.num.parse_u64(a[3])? } else { 60 }, .Some(t))?
+        } else {
+            std.sys.Stdio.write_out("usage: engine ids DIR TOKEN,TOKEN,.. COUNT\n       engine chat DIR MESSAGE [MAX_TOKENS]\n")?
+            return 2
+        }
+        std.sys.Stdio.write_out("\n")?
+        0
+    }
+}

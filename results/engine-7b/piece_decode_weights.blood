@@ -1,0 +1,10 @@
+/// Written by: qwen2.5-coder:7b
+namespace qwen
+
+pub fn decode_weights(data: [u8], start: u64, count: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..count {
+        out.push(widen(read_u16(data, start + 2 * i)))
+    }
+    out
+}
