@@ -67,6 +67,10 @@ The finished engine is saved in `engine-qwen2.5_coder_7b/`. [experiment/README.m
 | [`engine/`](engine) | A separate, faster Qwen3 engine in Blood, with C and PyTorch comparisons |
 | [`docs/`](docs) | [Setup guide](docs/setup.md), [full results](docs/results.md) and [how the experiment works](docs/method.md) |
 
+## Dataset
+
+The saved answers are also a [dataset on Hugging Face](https://huggingface.co/datasets/Viperxs/small-models-write-blood), with the task, the model's code and the verdict in each row.
+
 ## Author
 
 Ankit ([@Shunya-code](https://github.com/Shunya-code))
