@@ -107,7 +107,7 @@ return pos / math.pow(theta, power)
 
 **The compiler's hints made this harder.** In 21 of the 30 tries, Blood's error message suggested `.to_u64()`, but the correct answer converts to `f32`. For example, the first try was one conversion away:
 
-Three of those 21 answers needed only this change. The other 18 also needed `i.to_f32()` or had further mistakes. After a `.to_u64()` hint, the model's next answer used it 8 times. So this failure is partly the model's and partly the error message's.
+Three of those 21 answers needed only this change. The other 18 also needed `i.to_f32()` or had further mistakes. After a `.to_u64()` hint, the model's next answer used it 8 times. So this failure is partly the model's and partly the error message's. The hint was reported separately as [Blood issue #4990](https://github.com/anomalyco/blood/issues/4990) and has been corrected in Blood's source since 0.0.23, the version used here.
 
 These tests gave extra help, so 17 of 18 remains the official score.
 
