@@ -25,6 +25,7 @@ What we learned:
 - **Syntax was the main obstacle, not logic.** The 1.5B model kept writing Rust and Python habits such as `let mut` and `math.exp(x)`. Rewriting those with ordinary code raised its score from 22% to 64% on new functions.
 - **The 7B model could learn from one page.** With only a cheat sheet and two examples, it scored 90% on new functions. The 1.5B model scored 22%.
 - **The 1.5B model struggled with number types.** It never solved a two-line formula that mixes whole numbers and decimals.
+- **A clearer error message helped a lot.** Changing the wording of one compiler hint took the 1.5B model from 12 to 28 of 40 runs on four short functions, with no other change.
 - **Planning is harder than translating.** The 7B model could not split a 105-line function into pieces by itself.
 
 Every table, including our wrong predictions, is in [docs/results.md](docs/results.md).

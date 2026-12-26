@@ -13,6 +13,7 @@ Each `.jsonl` file holds one run, with one line per answer: the task, the try, t
 | `results-qwen2.5_coder_1.5b_extra_split-engine.jsonl` | `rotate` cut in two, 1.5B |
 | `first-plan-run.jsonl` | Planning, all at once, 7B |
 | `second-plan-run.jsonl` | Planning, one step at a time, 7B |
+| `hint-test.jsonl` | Old against new compiler message, 1.5B |
 
 `engine-7b/` is the engine made from the 7B model's 18 pieces. The first line of each `piece_*.blood` file says who wrote it.
 

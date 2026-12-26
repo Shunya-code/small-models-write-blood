@@ -4,6 +4,10 @@ def tasks(rows): return list(dict.fromkeys(r["task"] for r in rows))
 def show(path):
     rows=[json.loads(l) for l in open(path,encoding="utf8") if l.strip()];print(f"\n{os.path.basename(path)}")
     if not rows: print("  empty");return
+    if "shown" in rows[0]:
+        for k in("old","new"):
+            R=[r for r in rows if r["message"]==k];print(f"  {k} message  {len({(r['task'],r['run']) for r in R if r['verdict']=='pass'}):3} of {len({(r['task'],r['run']) for r in R})}")
+        return
     if "step" in rows[0]:
         plans=collections.Counter((r["entry"],r["step"],not r["problem"]) for r in rows if r["step"] in("plan","move"))
         for (e,s,ok),n in sorted(plans.items()): print(f"  {e}: {n} {s}{'s' if n!=1 else ''} {'accepted' if ok else 'refused'}")

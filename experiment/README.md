@@ -49,6 +49,14 @@ python3 replay.py trial-30-tries.jsonl rotate     # more habit fixes on saved an
 python3 engine_run.py qwen2.5-coder:1.5b --tries 30 --extra --split --reuse trial-30-tries.jsonl
 ```
 
+## Does the error message matter?
+
+```sh
+python3 hint_test.py qwen2.5-coder:1.5b
+```
+
+This compares two wordings of one compiler hint, with everything else the same.
+
 ## Planning
 
 ```sh

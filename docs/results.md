@@ -128,7 +128,34 @@ Here the 7B model received the maths as three long functions and had to design t
 
 In the one attempt we examined closely, the new function was correct. The model gave the wrong line numbers (29–63 instead of 27–53) and returned two values where one was allowed.
 
-## 5. The hand-tuned engine
+## 5. Does a clearer error message help?
+
+Yes, on this small test. The 1.5B model solved 28 of 40 runs with a clearer message, against 12 of 40 with the old one. The model, compiler, prompts and random seeds were the same. Only the wording of one hint changed.
+
+| | Message when a `u64` meets an `f32` |
+| --- | --- |
+| Old (Blood 0.0.23) | convert it with `.to_u64()` |
+| New (Blood's later source) | convert the `u64` with `.to_f32()` to keep the fraction, or use `.to_u64()` to truncate |
+
+Each function was tried 10 times with each message, with up to 8 tries per run:
+
+| Function | Old message | New message |
+| --- | --- | --- |
+| `rope_angle` | 0 of 10 | 0 of 10 |
+| `decay` | 2 of 10 | 8 of 10 |
+| `scaled_bias` | 0 of 10 | 10 of 10 |
+| `weighted_share` | 10 of 10 | 10 of 10 |
+| **Total** | **12 of 40** | **28 of 40** |
+
+We predicted a gain of about 6 and decided before the run that 8 or more would count as an effect. The gain was 16.
+
+- **All of the gain comes from two functions.** `weighted_share` was already solved every time, and the new message did not help with `rope_angle`, the function that led to this test.
+- **It is a narrow test:** one model, one hint and four short functions, written to mix whole numbers and decimals.
+- The new wording was put in by the test script. The compiler itself was still 0.0.23.
+
+To repeat it, run `python3 hint_test.py qwen2.5-coder:1.5b` in `experiment/`.
+
+## 6. The hand-tuned engine
 
 This engine is separate from the experiment. It was tested only with random weights, on a cloud machine with 2 CPU cores.
 
