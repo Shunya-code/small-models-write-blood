@@ -1,4 +1,4 @@
-# Can a small AI model write a language it never saw?
+# Can a small AI model write in a language it never saw?
 
 We asked two small coding models to translate the [Qwen3](https://huggingface.co/Qwen/Qwen3-0.6B) language model from Python into [Blood](https://github.com/anomalyco/blood), a programming language that became public in December 2026. Neither model was trained on it.
 
